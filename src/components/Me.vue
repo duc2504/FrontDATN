@@ -37,7 +37,10 @@ onMounted(async () => {
         <!-- Username + Role -->
         <div class="d-flex align-items-center justify-content-between">
           <div>
-            <h3 class="fw-bold mb-0">{{ user.username }}</h3>
+           <h3 class="fw-bold mb-0">
+  {{ user.user?.tenHienThi || '' }}
+</h3>
+
             <span class="badge bg-gradient text-white px-3 py-2 shadow-sm"
               style="background: linear-gradient(90deg, #6366f1, #8b5cf6);"
             >

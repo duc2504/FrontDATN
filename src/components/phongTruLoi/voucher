@@ -1,0 +1,413 @@
+<template>
+  <div class="voucher-page">
+    <h1 class="title">🎟️ Ưu Đãi Dành Riêng Cho Bạn</h1>
+
+    <div v-if="loading" class="state loading">Đang tải...</div>
+    <div v-else-if="error" class="state error">{{ error }}</div>
+
+    <div v-else-if="vouchers.length" class="voucher-grid">
+      <div
+        v-for="voucher in vouchers"
+        :key="voucher.id"
+        :class="['voucher-card', {
+          'claimed': myVoucherCodes.has(voucher.codeVoucher),
+          'expired': isVoucherFullyRedeemed(voucher)
+        }]"
+      >
+        <div
+          class="voucher-stub"
+          :style="{
+            /* NÂNG CẤP: Thêm 1 lớp radial-gradient (ánh kim)
+              lên trên lớp linear-gradient (màu) có sẵn.
+            */
+            background: `
+              radial-gradient(circle at 90% 10%, rgba(255,255,255,0.3) 0%, rgba(255,255,255,0) 40%),
+              ${voucher.loaiGiam === 1
+                ? 'linear-gradient(135deg, #ef4444, #f97316)'
+                : 'linear-gradient(135deg, #0ea5e9, #22d3ee)'
+              }
+            `
+          }"
+        >
+          <div class="stub-value">{{ formatDiscountDetails(voucher) }}</div>
+          <div class="stub-type">
+            {{ voucher.loaiGiam === 1 ? 'Giảm theo %' : 'Giảm trực tiếp' }}
+          </div>
+          <div class="stub-code">{{ voucher.codeVoucher }}</div>
+        </div>
+
+        <div class="voucher-details">
+          <div class="details-header">
+            <h3>{{ voucher.tenVoucher }}</h3>
+            <p class="condition">
+              <span v-if="voucher.dieuKienGiam > 0">
+                Đơn tối thiểu {{ formatCurrency(voucher.dieuKienGiam) }}
+              </span>
+              <span v-if="voucher.loaiGiam === 1 && voucher.giamToiDa > 0" class="max-discount">
+                &bull; Giảm tối đa {{ formatCurrency(voucher.giamToiDa) }}
+              </span>
+            </p>
+          </div>
+
+          <div class="details-footer">
+            <div class="progress-container">
+              <div class="progress-bar">
+                <div
+                  class="progress-fill"
+                  :style="{ width: getUsagePercentage(voucher) + '%', backgroundColor: getProgressColor(voucher) }"
+                ></div>
+              </div>
+              <span class="progress-text">
+                Đã nhận: {{ voucher.soLuongDaNhan || 0 }}/{{ voucher.soLuongToiDa || '∞' }}
+              </span>
+              <div class="timeline">
+                HSD: {{ formatDate(voucher.ngayKetThuc) }}
+              </div>
+            </div>
+
+            <div class="voucher-action">
+              <button
+                v-if="isVoucherFullyRedeemed(voucher)"
+                class="btn btn-disabled"
+                disabled
+              >
+                Hết lượt
+              </button>
+
+              <button
+                v-else-if="myVoucherCodes.has(voucher.codeVoucher)"
+                class="btn btn-claimed"
+                disabled
+              >
+                Đã lưu
+              </button>
+
+              <button
+                v-else
+                @click="handleAddVoucher(voucher)"
+                class="btn btn-primary"
+                :disabled="addStatus[voucher.id]?.loading"
+              >
+                {{ addStatus[voucher.id]?.loading ? '...' : 'Lưu' }}
+              </button>
+            </div>
+          </div>
+          
+          <transition name="fade">
+            <div
+              v-if="addStatus[voucher.id]?.message"
+              :class="['add-status', { error: addStatus[voucher.id]?.error }]"
+            >
+              {{ addStatus[voucher.id]?.message }}
+            </div>
+          </transition>
+        </div>
+      </div>
+    </div>
+
+    <div v-else class="state empty">Không có voucher nào hiện tại.</div>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, computed } from 'vue';
+import { fetchActiveVouchers, addUserVoucher, fetchMyVouchers } from '../service/api';
+
+// --- logic giữ nguyên từ bản của bạn ---
+const vouchers = ref([]);
+const myVouchers = ref([]);
+const loading = ref(true);
+const error = ref(null);
+const addStatus = ref({});
+
+const myVoucherCodes = computed(() =>
+  new Set(myVouchers.value.map(u => u.voucher.codeVoucher))
+);
+
+const isVoucherFullyRedeemed = v => v.soLuongToiDa > 0 && v.soLuongDaNhan >= v.soLuongToiDa;
+const getUsagePercentage = v => !v.soLuongToiDa ? 0 : Math.min((v.soLuongDaNhan / v.soLuongToiDa) * 100, 100);
+const getProgressColor = v => {
+  const p = getUsagePercentage(v);
+  if (p >= 100) return '#ef4444';
+  if (p >= 75) return '#f59e0b';
+  return '#22c55e';
+};
+
+onMounted(async () => {
+  try {
+    const [all, mine] = await Promise.all([
+      fetchActiveVouchers(),
+      fetchMyVouchers().catch(() => [])
+    ]);
+    vouchers.value = all;
+    myVouchers.value = mine;
+  } catch {
+    error.value = 'Không thể tải dữ liệu. Vui lòng thử lại.';
+  } finally {
+    loading.value = false;
+  }
+});
+
+const handleAddVoucher = async (voucher) => {
+  addStatus.value[voucher.id] = { loading: true };
+  try {
+    const res = await addUserVoucher(voucher.codeVoucher);
+    myVouchers.value.push({ voucher });
+    voucher.soLuongDaNhan++;
+    addStatus.value[voucher.id] = { message: res.message, error: false };
+  } catch (err)
+ {
+    addStatus.value[voucher.id] = { message: err.response?.data?.error || 'Lỗi xảy ra.', error: true };
+  } finally {
+    setTimeout(() => addStatus.value[voucher.id] = {}, 3000);
+  }
+};
+
+const formatCurrency = n => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(n);
+const formatDiscountDetails = v => v.loaiGiam === 1 ? `Giảm ${v.giaTriGiam * 100}%` : `Giảm ${formatCurrency(v.giaTriGiam)}`;
+const formatDate = d => new Date(d).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+</script>
+
+
+<style scoped>
+/* TỔNG QUAN TRANG */
+.voucher-page {
+  background: #f8f9fa;
+  min-height: 100vh;
+  padding: 40px 20px;
+  font-family: 'Inter', sans-serif;
+}
+.title {
+  text-align: center;
+  font-size: 2.25rem;
+  font-weight: 800;
+  color: #1f2937;
+  margin-bottom: 40px;
+}
+
+/* TRẠNG THÁI LOADING/ERROR/EMPTY */
+.state {
+  text-align: center;
+  font-size: 1.125rem;
+  color: #6b7280;
+  padding: 40px;
+}
+.state.error {
+  color: #dc2626;
+}
+
+/* LƯỚI VOUCHER */
+.voucher-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(500px, 1fr));
+  gap: 28px;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+/* THẺ VOUCHER (NÂNG CẤP CHÍNH) */
+.voucher-card {
+  background: #ffffff;
+  border-radius: 12px;
+  /* NÂNG CẤP: Đổ bóng mềm mại hơn */
+  box-shadow: 0 5px 15px rgba(0, 0, 0, 0.05);
+  overflow: hidden;
+  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+  display: flex;
+  position: relative;
+}
+.voucher-card:hover {
+  /* NÂNG CẤP: Điều chỉnh hover shadow và transform */
+  transform: translateY(-4px);
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.07);
+}
+
+/* NÂNG CẤP: Trạng thái đã nhận/hết hạn tinh tế hơn */
+.voucher-card.claimed .voucher-stub,
+.voucher-card.expired .voucher-stub {
+  filter: grayscale(0.7);
+  opacity: 0.8;
+}
+.voucher-card.claimed .voucher-details,
+.voucher-card.expired .voucher-details {
+  opacity: 0.7;
+}
+
+.voucher-card.claimed:hover,
+.voucher-card.expired:hover {
+  /* Hủy hiệu ứng hover khi đã claimed/expired */
+  transform: none;
+  box-shadow: 0 5px 15px rgba(0, 0, 0, 0.05);
+}
+
+/* HIỆU ỨNG ĐỤC LỖ */
+.voucher-stub::before,
+.voucher-stub::after {
+  content: '';
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  background: #f8f9fa; /* Phải trùng với màu nền của .voucher-page */
+  border-radius: 50%;
+  right: -10px;
+  z-index: 1;
+}
+.voucher-stub::before {
+  top: -10px;
+}
+.voucher-stub::after {
+  bottom: -10px;
+}
+
+
+/* PHẦN CUỐNG VÉ (TRÁI) */
+.voucher-stub {
+  flex: 0 0 150px;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 10px;
+  text-align: center;
+  position: relative;
+  transition: all 0.3s ease; /* Thêm transition cho mượt */
+}
+.stub-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.stub-type {
+  font-size: 0.875rem;
+  opacity: 0.9;
+}
+.stub-code {
+  font-size: 0.75rem;
+  letter-spacing: 0.5px;
+  margin-top: 8px;
+  /* NÂNG CẤP: Tăng độ tương phản 1 chút */
+  background: rgba(255, 255, 255, 0.2);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+/* PHẦN THÔNG TIN (PHẢI) */
+.voucher-details {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 20px 16px 24px;
+  border-left: 2px dashed #e5e7eb;
+  transition: opacity 0.3s ease; /* Thêm transition */
+}
+
+.details-header h3 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: #111827;
+  margin-bottom: 4px;
+}
+.condition {
+  font-size: 0.875rem;
+  /* NÂNG CẤP: Tăng độ đậm cho dễ đọc */
+  color: #4b5563;
+  margin: 0;
+}
+.max-discount {
+  font-weight: 500;
+}
+
+.details-footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.progress-container {
+  flex: 1;
+}
+.progress-bar {
+  background: #e5e7eb;
+  border-radius: 99px;
+  height: 8px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  transition: width 0.4s ease;
+  border-radius: 99px;
+}
+.progress-text {
+  font-size: 0.8rem;
+  margin-top: 6px;
+  color: #6b7280;
+}
+
+.timeline {
+  font-size: 0.8rem;
+  color: #9ca3af;
+  margin-top: 4px;
+}
+
+/* NÚT BẤM VÀ TRẠNG THÁI */
+.voucher-action {
+  position: relative;
+  flex-shrink: 0;
+}
+.btn {
+  border: none;
+  border-radius: 99px;
+  padding: 8px 20px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  min-width: 80px;
+  text-align: center;
+}
+.btn-primary {
+  background: #2563eb;
+  color: white;
+}
+/* NÂNG CẤP: Thêm hiệu ứng "glow" khi hover */
+.btn-primary:not(:disabled):hover {
+  background: #1d4ed8;
+  transform: scale(1.03); /* Giảm scale 1 chút */
+  box-shadow: 0 4px 20px -5px rgba(37, 99, 235, 0.6);
+}
+.btn-primary:disabled {
+  background: #93c5fd;
+  cursor: wait;
+}
+.btn-claimed {
+  background: #d1fae5;
+  color: #065f46;
+  cursor: not-allowed;
+}
+.btn-disabled {
+  background: #fee2e2;
+  color: #991b1b;
+  cursor: not-allowed;
+}
+
+.add-status {
+  position: absolute;
+  bottom: -24px;
+  right: 0;
+  font-size: 12px;
+  color: #16a34a;
+}
+.add-status.error {
+  color: #ef4444;
+}
+.fade-enter-active, .fade-leave-active {
+  transition: opacity 0.4s;
+}
+.fade-enter-from, .fade-leave-to {
+  opacity: 0;
+}
+</style>
